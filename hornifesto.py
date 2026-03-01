@@ -25,6 +25,8 @@ import scipy.signal
 import scipy.ndimage
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
+from matplotlib.animation import FuncAnimation
+import sounddevice as sd
 
 
 # ---------------------------------------------------------------------------
@@ -363,6 +365,96 @@ def plot_results(
 
 
 # ---------------------------------------------------------------------------
+# Synchronized playback + visualization
+# ---------------------------------------------------------------------------
+
+def play_visualize(y: np.ndarray, sr: int, all_events: dict[str, list[dict]]):
+    """Play audio while showing a synchronized waveform + event-lane visualization."""
+    total_dur = len(y) / sr
+    event_types = list(all_events.keys())
+    n_rows = 1 + len(event_types)
+
+    fig, axes = plt.subplots(n_rows, 1, figsize=(14, 2.5 * n_rows), sharex=True)
+    if n_rows == 1:
+        axes = [axes]
+    fig.suptitle("▶  00:00  /  " + format_time(total_dur), fontsize=12)
+    fig.subplots_adjust(left=0.08, right=0.97, top=0.93, bottom=0.08, hspace=0.35)
+
+    time_ax = np.linspace(0, total_dur, len(y))
+
+    # --- Waveform row ---
+    ax_wave = axes[0]
+    ax_wave.plot(time_ax, y, color="#555", linewidth=0.3, alpha=0.7)
+    ax_wave.set_xlim(0, total_dur)
+    ax_wave.set_ylabel("Amp", fontsize=8)
+    ax_wave.set_title("Waveform", fontsize=9, pad=3)
+    ax_wave.tick_params(labelsize=7)
+    for etype, events in all_events.items():
+        color = COLORS.get(etype, "purple")
+        for ev in events:
+            ax_wave.axvspan(ev["start"], ev["end"], alpha=0.18, color=color)
+
+    # --- Event lane rows ---
+    for i, etype in enumerate(event_types):
+        ax = axes[1 + i]
+        color = COLORS.get(etype, "purple")
+        events = all_events[etype]
+        bars = [(ev["start"], ev["end"] - ev["start"]) for ev in events]
+        if bars:
+            ax.broken_barh(bars, (0.1, 0.8), facecolors=color, alpha=0.75, edgecolors="none")
+        ax.set_xlim(0, total_dur)
+        ax.set_ylim(0, 1)
+        ax.set_yticks([])
+        ax.set_title(f"{etype.capitalize()} ({len(events)} event{'s' if len(events) != 1 else ''})",
+                     fontsize=9, pad=3)
+        ax.tick_params(labelsize=7)
+
+    axes[-1].set_xlabel("Time (s)", fontsize=9)
+
+    # --- Playhead lines ---
+    playheads = [ax.axvline(0, color="red", lw=1.5, alpha=0.9, zorder=10) for ax in axes]
+
+    # --- Audio playback state ---
+    current_sample = [0]
+    done = [False]
+    y_f32 = y.astype(np.float32)
+
+    def _callback(outdata, frames, time_info, status):
+        start = current_sample[0]
+        end = min(start + frames, len(y_f32))
+        chunk = y_f32[start:end]
+        outdata[: len(chunk), 0] = chunk
+        if len(chunk) < frames:
+            outdata[len(chunk) :] = 0
+            done[0] = True
+            raise sd.CallbackStop()
+        current_sample[0] = end
+
+    stream = sd.OutputStream(
+        samplerate=sr, channels=1, callback=_callback, dtype="float32"
+    )
+
+    ani_holder = [None]
+
+    def _update(_frame):
+        t = current_sample[0] / sr
+        for ph in playheads:
+            ph.set_xdata([t])
+        fig.suptitle(f"▶  {format_time(t)}  /  {format_time(total_dur)}", fontsize=12)
+        if done[0]:
+            ani_holder[0].event_source.stop()
+            fig.suptitle(f"⏹  {format_time(total_dur)}  /  {format_time(total_dur)}", fontsize=12)
+        return playheads
+
+    ani = FuncAnimation(fig, _update, interval=40, blit=True, cache_frame_data=False)
+    ani_holder[0] = ani
+
+    with stream:
+        plt.show()
+    plt.close()
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
@@ -402,6 +494,11 @@ def main():
         "--output",
         metavar="FILE",
         help="Save full results as JSON to this file",
+    )
+    parser.add_argument(
+        "--play",
+        action="store_true",
+        help="Play audio with a synchronized real-time event visualization",
     )
     parser.add_argument(
         "--sr",
@@ -490,6 +587,10 @@ def main():
     # --- Plot ---
     if args.plot or args.plot_output:
         plot_results(y, sr, all_events, window_counts, output_path=args.plot_output)
+
+    # --- Synchronized playback ---
+    if args.play:
+        play_visualize(y, sr, all_events)
 
     return results
 

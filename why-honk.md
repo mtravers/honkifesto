@@ -1,4 +1,4 @@
-# Honkifesto
+# Hornifesto
 
 When you drive past a protest and honk, what have you actually done?
 
