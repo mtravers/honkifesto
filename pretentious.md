@@ -1,4 +1,4 @@
-# HONKIFESTO
+# HORNIFESTO
 
 ## On the Minor Politics of the Horn
 
@@ -63,5 +63,5 @@ Honk.
 
 ---
 
-*The Honkifesto Collective, 2026*
+*The Hornifesto Collective, 2026*
 *"A sound that says: I am not neutral."*
